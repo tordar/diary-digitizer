@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 
 export async function GET() {
-  const [moodByYear, entriesByYear, entriesByYearMonth, topPeople, topPlaces, topTopics, bookStats, bookMoods, moodByYearMonth, entryTypeCounts, noDateCount, totalPeopleCount, totalPlacesCount] = await Promise.all([
+  const [moodByYear, entriesByYear, entriesByYearMonth, topPeople, allPeople, topPlaces, topTopics, bookStats, bookMoods, moodByYearMonth, entryTypeCounts, noDateCount, totalPeopleCount, totalPlacesCount] = await Promise.all([
     db.$queryRaw<{ year: number; mood: string; count: bigint }[]>`
       SELECT
         EXTRACT(YEAR FROM e.date)::int AS year,
@@ -37,6 +37,14 @@ export async function GET() {
       ORDER BY count DESC
       LIMIT 30
     `,
+    db.$queryRaw<{ person: string; count: bigint }[]>`
+      SELECT unnest(people) AS person, COUNT(*) AS count
+      FROM entry_metadata em
+      JOIN entries e ON e.id = em.entry_id
+      WHERE e.status = 'approved'
+      GROUP BY person
+      ORDER BY count DESC
+    `,
     db.$queryRaw<{ place: string; count: bigint }[]>`
       SELECT unnest(places) AS place, COUNT(*) AS count
       FROM entry_metadata em
@@ -44,7 +52,6 @@ export async function GET() {
       WHERE e.status = 'approved'
       GROUP BY place
       ORDER BY count DESC
-      LIMIT 30
     `,
     db.$queryRaw<{ topic: string; count: bigint }[]>`
       SELECT unnest(topics) AS topic, COUNT(*) AS count
@@ -53,7 +60,6 @@ export async function GET() {
       WHERE e.status = 'approved'
       GROUP BY topic
       ORDER BY count DESC
-      LIMIT 50
     `,
     db.book.findMany({
       select: {
@@ -107,6 +113,7 @@ export async function GET() {
     entriesByYear: entriesByYear.map((r) => ({ year: r.year, count: Number(r.count) })),
     entriesByYearMonth: entriesByYearMonth.map((r) => ({ year: r.year, month: r.month, count: Number(r.count) })),
     topPeople: topPeople.map((r) => ({ ...r, count: Number(r.count) })),
+    allPeople: allPeople.map((r) => ({ ...r, count: Number(r.count) })),
     topPlaces: topPlaces.map((r) => ({ ...r, count: Number(r.count) })),
     topTopics: topTopics.map((r) => ({ ...r, count: Number(r.count) })),
     bookStats,

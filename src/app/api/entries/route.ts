@@ -80,7 +80,9 @@ export async function GET(req: NextRequest) {
       where,
       skip,
       take: limit,
-      orderBy: [{ date: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+      orderBy: searchParams.get('sort') === 'asc'
+        ? [{ date: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }]
+        : [{ date: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
       include: {
         book: { select: { id: true, name: true } },
         pages: { select: { id: true, filePath: true, pageOrder: true }, orderBy: { pageOrder: 'asc' }, take: 1 },

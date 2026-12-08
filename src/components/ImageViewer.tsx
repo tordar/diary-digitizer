@@ -23,31 +23,31 @@ export function ImageViewer({ pages }: ImageViewerProps) {
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-1 items-center justify-center bg-slate-950 p-4">
+      <div className="flex flex-1 items-center justify-center bg-surface p-4">
         {imgSrc ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={imgSrc}
             alt="Dagbokside"
             style={{ transform: `rotate(${rotation}deg) scale(${zoom})`, maxHeight: '70vh', maxWidth: '100%' }}
-            className="rounded object-contain shadow-lg transition-transform duration-200"
+            className="rounded object-contain transition-transform duration-200"
           />
         ) : (
-          <div className="text-slate-600">Ingen bilde</div>
+          <div className="text-muted">Ingen bilde</div>
         )}
       </div>
-      <div className="flex items-center justify-center gap-2 border-t border-slate-800 p-2">
+      <div className="flex items-center justify-center gap-2 border-t border-line p-2">
         <button
           onClick={() => setRotation((r) => r - 90)}
-          className="rounded px-3 py-1 text-xs text-slate-400 hover:bg-slate-800"
+          className="rounded px-3 py-1 text-xs text-muted hover:bg-surface hover:text-fg"
         >
-          ↺ Roter
+          Roter
         </button>
         <button
           onClick={() => setZoom((z) => z >= 2.5 ? 1 : z + 0.5)}
-          className="rounded px-3 py-1 text-xs text-slate-400 hover:bg-slate-800"
+          className="rounded px-3 py-1 text-xs text-muted hover:bg-surface hover:text-fg"
         >
-          🔍 Zoom
+          Zoom
         </button>
         {pages.length > 1 && (
           <div className="flex gap-1 overflow-x-auto">
@@ -56,7 +56,7 @@ export function ImageViewer({ pages }: ImageViewerProps) {
                 key={page.id}
                 onClick={() => { setActivePage(i); setRotation(0); setZoom(1) }}
                 className={`flex-shrink-0 overflow-hidden rounded border-2 ${
-                  i === activePage ? 'border-violet-500' : 'border-slate-700'
+                  i === activePage ? 'border-accent' : 'border-line'
                 }`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}

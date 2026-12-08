@@ -1,27 +1,52 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --bg: #fbfaf8;
+  --surface: #f2f0ec;
+  --fg: #1c1b19;
+  --muted: #6b6862;
+  --line: #e2ded7;
+  --accent: #2f5d8a;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --bg: #161615;
+    --surface: #1f1f1d;
+    --fg: #e8e6e1;
+    --muted: #9a968f;
+    --line: #2e2d2a;
+    --accent: #8fb3d9;
   }
 }
 
+/* Admin pages still use hard-coded dark slate styles; give shared components dark tokens there. */
+.dark {
+  --bg: #020617;
+  --surface: #0f172a;
+  --fg: #e2e8f0;
+  --muted: #94a3b8;
+  --line: #1e293b;
+  --accent: #8fb3d9;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
-  overflow-x: hidden;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+mark {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
 }

@@ -1,497 +1,198 @@
 'use client'
-import { useEffect, useState, useCallback, Suspense } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { FilterSidebar } from '@/components/FilterSidebar'
-import { EntryCard } from '@/components/EntryCard'
-import { TimelineHeatmap } from '@/components/TimelineHeatmap'
-import { ProcessingStatus } from '@/components/ProcessingStatus'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { Contents, type TocBook } from '@/components/Contents'
+import { formatDate, monthLabel } from '@/lib/text-utils'
 
-interface Entry {
+interface ReadEntry {
   id: string
+  index: number
   title: string | null
   date: string | null
-  dateInferred: boolean
-  entryType: string
-  book: { name: string }
-  pages: { filePath: string }[]
-  transcription: { correctedText: string | null; rawText: string } | null
-  metadata: { mood: string[]; topics: string[]; people: string[]; places: string[] } | null
-  _count: { pages: number }
+  book: { id: string; name: string }
+  text: string
+  pageCount: number
 }
 
-const MOOD_OPTIONS = [
-  { value: 'glad', label: '😄 Glad' },
-  { value: 'lettet', label: '😮‍💨 Lettet' },
-  { value: 'takknemlig', label: '🙏 Takknemlig' },
-  { value: 'spent', label: '😬 Spent' },
-  { value: 'optimistisk', label: '🌟 Optimistisk' },
-  { value: 'stolt', label: '💪 Stolt' },
-  { value: 'energisk', label: '⚡ Energisk' },
-  { value: 'inspirert', label: '✨ Inspirert' },
-  { value: 'rolig', label: '😌 Rolig' },
-  { value: 'nostalgisk', label: '🕰️ Nostalgisk' },
-  { value: 'trist', label: '😢 Trist' },
-  { value: 'ensom', label: '🌑 Ensom' },
-  { value: 'frustrert', label: '😤 Frustrert' },
-  { value: 'sint', label: '😠 Sint' },
-  { value: 'engstelig', label: '😰 Engstelig' },
-  { value: 'utmattet', label: '😴 Utmattet' },
-  { value: 'overveldet', label: '🌊 Overveldet' },
-  { value: 'nedfor', label: '😞 Nedfor' },
-  { value: 'skuffet', label: '😕 Skuffet' },
-  { value: 'urolig', label: '😟 Urolig' },
-  { value: 'selvkritisk', label: '🪞 Selvkritisk' },
-  { value: 'reflektert', label: '🤔 Reflektert' },
-  { value: 'ambivalent', label: '⚖️ Ambivalent' },
-  { value: 'søkende', label: '🔍 Søkende' },
-  { value: 'usikker', label: '❓ Usikker' },
-  { value: 'melankolsk', label: '🌧️ Melankolsk' },
-  { value: 'sårbar', label: '🫀 Sårbar' },
-  { value: 'lengtende', label: '🌅 Lengtende' },
-  { value: 'bekymret', label: '😟 Bekymret' },
-  { value: 'håpefull', label: '🌱 Håpefull' },
-  { value: 'nøytral', label: '😐 Nøytral' },
-  { value: 'observerende', label: '👁️ Observerende' },
-].map((m) => ({ ...m, count: 0 }))
+const STORAGE_KEY = 'dagbok:at'
+const PAGE = 15
 
-const TYPE_OPTIONS = [
-  { value: 'text', label: '📝 Tekst', count: 0 },
-  { value: 'image', label: '🖼 Bilde', count: 0 },
-  { value: 'mixed', label: '✏️ Blandet', count: 0 },
-  { value: 'special', label: '📋 Spesiell', count: 0 },
-]
+function readStored(): string | null {
+  try { return localStorage.getItem(STORAGE_KEY) } catch { return null }
+}
+function writeStored(id: string) {
+  try { localStorage.setItem(STORAGE_KEY, id) } catch { /* ignore */ }
+}
 
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Des']
-
-function BrowsePageContent() {
+function Reader() {
   const searchParams = useSearchParams()
-  const router = useRouter()
-
-  const activeFilters = {
-    bookId: searchParams.get('bookId') ?? undefined,
-    mood: searchParams.get('mood') ?? undefined,
-    entryType: searchParams.get('entryType') ?? undefined,
-    topic: searchParams.get('topic') ?? undefined,
-    person: searchParams.get('person') ?? undefined,
-    place: searchParams.get('place') ?? undefined,
-  }
-
-  const activeYear = searchParams.get('year') ? Number(searchParams.get('year')) : undefined
-  const activeMonth = searchParams.get('month') ? Number(searchParams.get('month')) : undefined
-  const activeNoDate = searchParams.get('noDate') === 'true'
-
-  const [q, setQ] = useState(searchParams.get('q') ?? '')
-  const [filterOpen, setFilterOpen] = useState(false)
-  const [view, setView] = useState<'list' | 'grid'>('list')
-  const [selectMode, setSelectMode] = useState(false)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [merging, setMerging] = useState(false)
-  const [entries, setEntries] = useState<Entry[]>([])
+  const [toc, setToc] = useState<TocBook[]>([])
+  const [entries, setEntries] = useState<ReadEntry[]>([])
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [books, setBooks] = useState<{ value: string; label: string; count: number }[]>([])
-  const [exploreData, setExploreData] = useState<{
-    topTopics: { topic: string; count: number }[]
-    topPeople: { person: string; count: number }[]
-    topPlaces: { place: string; count: number }[]
-    moodByYear: { year: number; mood: string; count: number }[]
-    entriesByYear: { year: number; count: number }[]
-    entriesByYearMonth: { year: number; month: number; count: number }[]
-    entryTypeCounts: { entryType: string; count: number }[]
-    noDateCount: number
-    totalPeopleCount: number
-    totalPlacesCount: number
-  } | null>(null)
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [tocOpen, setTocOpen] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const loading = useRef(false)
+  const pendingScroll = useRef<string | null>(null)
+  const prependAnchor = useRef<{ height: number; top: number } | null>(null)
 
-  const buildParams = useCallback(
-    (overrides: Record<string, string | null> = {}) => {
-      const params = new URLSearchParams(searchParams.toString())
-      for (const [k, v] of Object.entries(overrides)) {
-        if (v === null) params.delete(k)
-        else params.set(k, v)
-      }
-      return params
-    },
-    [searchParams]
-  )
-
-  const onFilterChange = (key: string, value: string | null) => {
-    router.push(`/?${buildParams({ [key]: value })}`)
-  }
-
-  const onYearClick = (year: number) => {
-    if (activeYear === year) {
-      router.push(`/?${buildParams({ year: null, month: null })}`)
-    } else {
-      router.push(`/?${buildParams({ year: String(year), month: null, noDate: null })}`)
-    }
-  }
-
-  const onNoDateClick = () => {
-    if (activeNoDate) {
-      router.push(`/?${buildParams({ noDate: null })}`)
-    } else {
-      router.push(`/?${buildParams({ noDate: 'true', year: null, month: null })}`)
-    }
-  }
-
-  const onMonthClick = (month: number) => {
-    if (activeMonth === month) {
-      router.push(`/?${buildParams({ month: null })}`)
-    } else {
-      router.push(`/?${buildParams({ month: String(month) })}`)
-    }
-  }
-
-  const toggleSelect = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  const exitSelectMode = () => {
-    setSelectMode(false)
-    setSelected(new Set())
-  }
-
-  const mergeSelected = async () => {
-    if (selected.size < 2 || merging) return
-    setMerging(true)
-    try {
-      const res = await fetch('/api/entries/merge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: [...selected] }),
-      })
-      const { id } = await res.json()
-      exitSelectMode()
-      router.push(`/entries/${id}`)
-    } finally {
-      setMerging(false)
-    }
-  }
-
-  useEffect(() => {
-    setPage(1)
-  }, [searchParams, q])
-
-  useEffect(() => {
-    const params = new URLSearchParams(searchParams.toString())
-    if (q) params.set('q', q)
-    else params.delete('q')
-
-    // Convert year/month to dateFrom/dateTo
-    params.delete('year')
-    params.delete('month')
-    if (activeNoDate) {
-      params.set('noDate', 'true')
-      params.delete('dateFrom')
-      params.delete('dateTo')
-    } else if (activeYear) {
-      params.delete('noDate')
-      if (activeMonth) {
-        const lastDay = new Date(activeYear, activeMonth, 0).getDate()
-        params.set('dateFrom', `${activeYear}-${String(activeMonth).padStart(2, '0')}-01`)
-        params.set('dateTo', `${activeYear}-${String(activeMonth).padStart(2, '0')}-${lastDay}`)
-      } else {
-        params.set('dateFrom', `${activeYear}-01-01`)
-        params.set('dateTo', `${activeYear}-12-31`)
-      }
-    } else {
-      params.delete('noDate')
-    }
-
-    params.set('page', String(page))
-
-    fetch(`/api/entries?${params}`)
-      .then((r) => r.json())
-      .then(({ entries: e, total: t }) => {
-        setEntries((prev) => page === 1 ? e : [...prev, ...e])
-        setTotal(t)
-      })
-  }, [searchParams, q, page])
-
-  const moodCounts = (exploreData?.moodByYear ?? []).reduce<Record<string, number>>((acc, r) => {
-    acc[r.mood] = (acc[r.mood] ?? 0) + r.count
-    return acc
-  }, {})
-
-  const typeCounts = (exploreData?.entryTypeCounts ?? []).reduce<Record<string, number>>((acc, r) => {
-    acc[r.entryType] = r.count
-    return acc
-  }, {})
-
-  useEffect(() => {
-    fetch('/api/books')
-      .then((r) => r.json())
-      .then((b) =>
-        setBooks(b.map((book: { id: string; name: string; _count: { entries: number } }) => ({
-          value: book.id,
-          label: book.name,
-          count: book._count.entries,
-        })))
-      )
-    fetch('/api/explore')
-      .then((r) => r.json())
-      .then(setExploreData)
+  const load = useCallback(async (query: string) => {
+    loading.current = true
+    const res = await fetch(`/api/read?${query}&before=3&after=${PAGE}`)
+    const data = await res.json()
+    pendingScroll.current = data.target ?? null
+    setEntries(data.entries)
+    setTotal(data.total)
+    setActiveId(data.target ?? null)
+    loading.current = false
   }, [])
 
-  const yearCounts = exploreData?.entriesByYear ?? []
+  // Initial position: URL first, then last reading position.
+  useEffect(() => {
+    fetch('/api/toc').then((r) => r.json()).then((d) => setToc(d.books))
+    const at = searchParams.get('at')
+    const month = searchParams.get('month')
+    const book = searchParams.get('book')
+    const stored = readStored()
+    if (at) load(`at=${encodeURIComponent(at)}`)
+    else if (month) load(`month=${encodeURIComponent(month)}`)
+    else if (book) load(`book=${encodeURIComponent(book)}`)
+    else if (stored) load(`at=${encodeURIComponent(stored)}`)
+    else load('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const loadMore = useCallback(async (dir: 'before' | 'after') => {
+    if (loading.current || entries.length === 0) return
+    const first = entries[0]
+    const last = entries[entries.length - 1]
+    if (dir === 'before' && first.index === 0) return
+    if (dir === 'after' && last.index >= total - 1) return
+    loading.current = true
+    const q = dir === 'before' ? `at=${first.id}&before=${PAGE}&after=0` : `at=${last.id}&before=0&after=${PAGE}`
+    const data = await (await fetch(`/api/read?${q}`)).json()
+    if (dir === 'before') {
+      const el = scrollRef.current
+      if (el) prependAnchor.current = { height: el.scrollHeight, top: el.scrollTop }
+      setEntries((prev) => [...data.entries.filter((e: ReadEntry) => e.index < prev[0].index), ...prev])
+    } else {
+      setEntries((prev) => [...prev, ...data.entries.filter((e: ReadEntry) => e.index > prev[prev.length - 1].index)])
+    }
+    loading.current = false
+  }, [entries, total])
+
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (el.scrollTop < 1200) loadMore('before')
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 2000) loadMore('after')
+
+    const articles = el.querySelectorAll<HTMLElement>('[data-entry]')
+    let current: string | null = null
+    for (const a of articles) {
+      if (a.offsetTop - el.scrollTop <= 120) current = a.dataset.entry ?? null
+      else break
+    }
+    if (current) setActiveId(current)
+  }, [loadMore])
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (pendingScroll.current) {
+      const target = el.querySelector<HTMLElement>(`[data-entry="${pendingScroll.current}"]`)
+      el.scrollTop = target ? target.offsetTop - 56 : 0
+      pendingScroll.current = null
+    } else if (prependAnchor.current) {
+      el.scrollTop = prependAnchor.current.top + (el.scrollHeight - prependAnchor.current.height)
+      prependAnchor.current = null
+    }
+    onScroll()
+  }, [entries, onScroll])
+
+  useEffect(() => {
+    if (!activeId) return
+    window.history.replaceState(null, '', `/?at=${activeId}`)
+    writeStored(activeId)
+  }, [activeId])
+
+  const jump = (id: string) => {
+    setTocOpen(false)
+    const el = scrollRef.current
+    const target = el?.querySelector<HTMLElement>(`[data-entry="${id}"]`)
+    if (el && target) {
+      el.scrollTop = target.offsetTop - 56
+      setActiveId(id)
+    } else {
+      load(`at=${encodeURIComponent(id)}`)
+    }
+  }
+
+  const active = entries.find((e) => e.id === activeId) ?? entries[0]
+  const activeMonth = active ? (active.date ? active.date.slice(0, 7) : 'none') : null
+  const hasBefore = entries.length > 0 && entries[0].index > 0
+  const atEnd = entries.length > 0 && entries[entries.length - 1].index >= total - 1
 
   return (
-    <div className="flex h-[calc(100vh-40px)] flex-col">
-      <ProcessingStatus />
-      <div className="flex min-h-0 flex-1">
-        <FilterSidebar
-          books={books}
-          moods={MOOD_OPTIONS.map((o) => ({ ...o, count: moodCounts[o.value] ?? 0 }))}
-          entryTypes={TYPE_OPTIONS.map((o) => ({ ...o, count: typeCounts[o.value] ?? 0 }))}
-          topics={(exploreData?.topTopics ?? []).map((t) => ({ value: t.topic, label: t.topic, count: t.count }))}
-          people={(exploreData?.topPeople ?? []).map((p) => ({ value: p.person, label: p.person, count: p.count }))}
-          places={(exploreData?.topPlaces ?? []).map((p) => ({ value: p.place, label: p.place, count: p.count }))}
-          activeFilters={activeFilters}
-          onFilterChange={onFilterChange}
-          mobileOpen={filterOpen}
-          onClose={() => setFilterOpen(false)}
-        />
+    <div className="flex h-[calc(100vh-44px)]">
+      <aside className="hidden w-64 shrink-0 overflow-y-auto border-r border-line px-3 py-5 md:block">
+        <Contents books={toc} activeBookId={active?.book.id ?? null} activeMonthKey={activeMonth} onJump={jump} />
+      </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="border-b border-slate-800 p-3">
-            <div className="flex gap-2">
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Søk i alle oppføringer..."
-                className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-slate-500 focus:outline-none"
-              />
-              <button
-                onClick={() => setFilterOpen(true)}
-                className="relative flex-shrink-0 rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-400 hover:border-slate-500 hover:text-slate-200 md:hidden"
-              >
-                Filter
-                {Object.values(activeFilters).some(Boolean) && (
-                  <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-violet-600 text-[10px] text-white">
-                    {Object.values(activeFilters).filter(Boolean).length}
-                  </span>
-                )}
-              </button>
-            </div>
-
-            {/* Year navigation */}
-            {yearCounts.length > 0 && (
-              <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5">
-                {[...yearCounts].sort((a, b) => a.year - b.year).map(({ year, count }) => (
-                  <button
-                    key={year}
-                    onClick={() => onYearClick(year)}
-                    className={`flex-shrink-0 rounded px-2 py-0.5 text-xs transition-colors ${
-                      activeYear === year
-                        ? 'bg-violet-700 text-violet-100'
-                        : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                    }`}
-                  >
-                    {year}
-                    <span className={`ml-1 text-[10px] ${activeYear === year ? 'text-violet-300' : 'text-slate-600'}`}>{count}</span>
-                  </button>
-                ))}
-                {(exploreData?.noDateCount ?? 0) > 0 && (
-                  <button
-                    onClick={onNoDateClick}
-                    className={`flex-shrink-0 rounded px-2 py-0.5 text-xs transition-colors ${
-                      activeNoDate
-                        ? 'bg-violet-700 text-violet-100'
-                        : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                    }`}
-                  >
-                    Ukjent
-                    <span className={`ml-1 text-[10px] ${activeNoDate ? 'text-violet-300' : 'text-slate-600'}`}>{exploreData?.noDateCount}</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Month navigation */}
-            {activeYear && !activeNoDate && (
-              <div className="mt-1.5 flex gap-1 overflow-x-auto pb-0.5">
-                {MONTH_NAMES.map((name, i) => {
-                  const m = i + 1
-                  const count = exploreData?.entriesByYearMonth.find(
-                    (d) => d.year === activeYear && d.month === m
-                  )?.count ?? 0
-                  return (
-                    <button
-                      key={m}
-                      onClick={() => count > 0 && onMonthClick(m)}
-                      className={`flex-shrink-0 rounded px-2 py-0.5 text-xs transition-colors ${
-                        activeMonth === m
-                          ? 'bg-violet-700 text-violet-100'
-                          : count > 0
-                            ? 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                            : 'cursor-default text-slate-700'
-                      }`}
-                    >
-                      {name}
-                      {count > 0 && (
-                        <span className={`ml-1 text-[10px] ${activeMonth === m ? 'text-violet-300' : 'text-slate-600'}`}>
-                          {count}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-
-            <div className="mt-2 flex items-center gap-1.5">
-              <div className="flex flex-1 flex-wrap gap-1.5">
-                {Object.entries(activeFilters).map(([key, val]) =>
-                  val ? (
-                    <button
-                      key={key}
-                      onClick={() => onFilterChange(key, null)}
-                      className="rounded-full bg-violet-800 px-2.5 py-0.5 text-[11px] text-violet-200"
-                    >
-                      {val} ×
-                    </button>
-                  ) : null
-                )}
-                <span className="self-center text-[11px] text-slate-600">{total} oppføringer</span>
-              </div>
-              <button
-                onClick={() => selectMode ? exitSelectMode() : setSelectMode(true)}
-                className={`flex-shrink-0 rounded border px-2 py-0.5 text-xs transition-colors ${
-                  selectMode
-                    ? 'border-violet-600 bg-violet-800/50 text-violet-300'
-                    : 'border-slate-700 text-slate-500 hover:text-slate-300'
-                }`}
-                title="Velg oppføringer"
-              >
-                ☑
-              </button>
-              <div className="flex flex-shrink-0 gap-0.5 rounded border border-slate-700 p-0.5">
-                <button
-                  onClick={() => setView('list')}
-                  className={`rounded px-2 py-0.5 text-xs transition-colors ${view === 'list' ? 'bg-slate-700 text-slate-100' : 'text-slate-500 hover:text-slate-300'}`}
-                  title="Listevisning"
-                >
-                  ☰
-                </button>
-                <button
-                  onClick={() => setView('grid')}
-                  className={`rounded px-2 py-0.5 text-xs transition-colors ${view === 'grid' ? 'bg-slate-700 text-slate-100' : 'text-slate-500 hover:text-slate-300'}`}
-                  title="Rutenettvisning"
-                >
-                  ⊞
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="relative flex-1 overflow-y-auto p-3">
-            {view === 'grid' ? (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5">
-                {entries.map((entry) => (
-                  <EntryCard
-                    key={entry.id}
-                    id={entry.id}
-                    title={entry.title}
-                    date={entry.date}
-                    dateInferred={entry.dateInferred}
-                    entryType={entry.entryType}
-                    book={entry.book}
-                    mood={entry.metadata?.mood ?? []}
-                    topics={entry.metadata?.topics ?? []}
-                    people={entry.metadata?.people ?? []}
-                    snippet={null}
-                    pageCount={entry._count.pages}
-                    thumbnailPath={entry.pages[0]?.filePath ?? null}
-                    compact
-                    selectable={selectMode}
-                    selected={selected.has(entry.id)}
-                    onSelect={() => toggleSelect(entry.id)}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {entries.map((entry) => (
-                  <EntryCard
-                    key={entry.id}
-                    id={entry.id}
-                    title={entry.title}
-                    date={entry.date}
-                    dateInferred={entry.dateInferred}
-                    entryType={entry.entryType}
-                    book={entry.book}
-                    mood={entry.metadata?.mood ?? []}
-                    topics={entry.metadata?.topics ?? []}
-                    people={entry.metadata?.people ?? []}
-                    snippet={entry.transcription?.correctedText ?? entry.transcription?.rawText ?? null}
-                    pageCount={entry._count.pages}
-                    thumbnailPath={entry.pages[0]?.filePath ?? null}
-                    selectable={selectMode}
-                    selected={selected.has(entry.id)}
-                    onSelect={() => toggleSelect(entry.id)}
-                  />
-                ))}
-              </div>
-            )}
-            {entries.length === 0 && (
-              <p className="py-16 text-center text-sm text-slate-600">Ingen oppføringer funnet</p>
-            )}
-
-            {entries.length > 0 && entries.length < total && (
-              <div className="py-4 text-center">
-                <button
-                  onClick={() => setPage((p) => p + 1)}
-                  className="rounded-md border border-slate-700 px-4 py-1.5 text-xs text-slate-400 hover:border-slate-500 hover:text-slate-200 transition-colors"
-                >
-                  Last inn flere ({entries.length} av {total})
-                </button>
-              </div>
-            )}
-
-            {/* Merge action bar */}
-            {selectMode && selected.size > 0 && (
-              <div className="sticky bottom-3 flex items-center justify-center">
-                <div className="flex items-center gap-3 rounded-full border border-slate-600 bg-slate-900/95 px-4 py-2 shadow-xl backdrop-blur">
-                  <span className="text-sm text-slate-300">{selected.size} valgt</span>
-                  {selected.size >= 2 && (
-                    <button
-                      onClick={mergeSelected}
-                      disabled={merging}
-                      className="rounded-full bg-violet-700 px-3 py-1 text-sm text-white hover:bg-violet-600 disabled:opacity-50"
-                    >
-                      {merging ? 'Slår sammen...' : 'Slå sammen'}
-                    </button>
-                  )}
-                  <button onClick={exitSelectMode} className="text-xs text-slate-500 hover:text-slate-300">
-                    Avbryt
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+      {tocOpen && (
+        <div className="fixed inset-0 top-11 z-10 overflow-y-auto bg-bg px-4 py-5 md:hidden">
+          <Contents books={toc} activeBookId={active?.book.id ?? null} activeMonthKey={activeMonth} onJump={jump} />
         </div>
+      )}
 
-        <TimelineHeatmap
-          data={yearCounts}
-          totalEntries={total}
-          totalPeople={exploreData?.totalPeopleCount ?? 0}
-          totalPlaces={exploreData?.totalPlacesCount ?? 0}
-        />
+      <div ref={scrollRef} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
+        {active && (
+          <div className="sticky top-0 z-[5] flex items-center gap-3 border-b border-line bg-bg/95 px-5 py-2 text-xs text-muted backdrop-blur">
+            <button onClick={() => setTocOpen((o) => !o)} className="text-fg md:hidden">
+              Innhold
+            </button>
+            <span className="truncate">{active.book.name} · {monthLabel(activeMonth ?? 'none')}</span>
+            <span className="ml-auto tabular-nums">{active.index + 1} / {total}</span>
+          </div>
+        )}
+
+        <div className="mx-auto max-w-[40rem] px-5 pb-24 pt-8">
+          {hasBefore && <p className="mb-10 text-center text-xs text-muted">Laster tidligere …</p>}
+          {entries.map((e, i) => (
+            <div key={e.id}>
+              {(i === 0 || entries[i - 1].book.id !== e.book.id) && (
+                <h2 className="mb-8 border-b border-line pb-2 text-xs uppercase tracking-wider text-muted">
+                  {e.book.name}
+                </h2>
+              )}
+              <article data-entry={e.id} className="mb-14">
+                <header className="mb-3 flex items-baseline justify-between gap-4">
+                  <h3 className="text-sm font-medium first-letter:uppercase">{formatDate(e.date)}</h3>
+                  <Link href={`/entries/${e.id}`} className="shrink-0 text-xs text-muted hover:text-fg">
+                    {e.pageCount > 1 ? `${e.pageCount} sider` : 'Side'} →
+                  </Link>
+                </header>
+                {e.title && <p className="mb-2 font-serif italic text-muted">{e.title}</p>}
+                {e.text ? (
+                  <div className="whitespace-pre-wrap font-serif text-[17px] leading-[1.75]">{e.text}</div>
+                ) : (
+                  <p className="font-serif italic text-muted">Ingen tekst</p>
+                )}
+              </article>
+            </div>
+          ))}
+          {atEnd && <p className="text-center text-xs text-muted">Slutt</p>}
+        </div>
       </div>
     </div>
   )
 }
 
-export default function BrowsePage() {
+export default function ReadPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-slate-400">Laster...</div>}>
-      <BrowsePageContent />
+    <Suspense fallback={<div className="p-8 text-muted">Laster …</div>}>
+      <Reader />
     </Suspense>
   )
 }

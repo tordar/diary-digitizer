@@ -20,8 +20,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
 
   return (
-    <html lang="no" className="dark">
-      <body className={`${inter.className} bg-slate-950 text-slate-100 min-h-screen`}>
+    <html lang="no">
+      <body className={`${inter.className} min-h-screen bg-bg text-fg antialiased`}>
         <Nav reviewCount={reviewCount} />
         <main>{children}</main>
       </body>

@@ -62,7 +62,7 @@ export default function ReviewPage() {
     : 'Ukjent dato'
 
   return (
-    <div className="flex h-[calc(100vh-40px)] flex-col">
+    <div className="flex h-[calc(100vh-44px)] flex-col">
       <ReviewBar entryId={entry.id} total={entries.length} current={current + 1} onApprove={approve} onSkip={skip} />
       <div className="flex min-h-0 flex-1">
         <div className="flex w-5/12 flex-col border-r border-slate-800">

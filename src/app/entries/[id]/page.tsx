@@ -1,177 +1,202 @@
 'use client'
-// MARKER_XQ7Z9
-import { use, useEffect, useState } from 'react'
+import { use, useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ImageViewer } from '@/components/ImageViewer'
-import { MetadataTags } from '@/components/MetadataTags'
-import { EntryHeader } from '@/components/EntryHeader'
+import { MetadataTags, type MetadataTagsHandle } from '@/components/MetadataTags'
+import { formatDate, monthLabel } from '@/lib/text-utils'
 
 interface EntryData {
   id: string
   title: string | null
   date: string | null
-  dateInferred: boolean
-  entryType: string
   status: string
   confidenceScore: number
   book: { name: string }
   pages: { id: string; filePath: string; pageOrder: number }[]
   transcription: { rawText: string; correctedText: string | null } | null
-  metadata: {
-    mood: string[]; topics: string[]; people: string[];
-    places: string[]; themes: string[]
-  } | null
+  metadata: { mood: string[]; topics: string[]; people: string[]; places: string[]; themes: string[] } | null
+}
+
+interface Position {
+  prev: string | null
+  next: string | null
+  indexInBook: number
+  bookCount: number
+  bookName: string
 }
 
 export default function EntryPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const [entry, setEntry] = useState<EntryData | null>(null)
-  const [editing, setEditing] = useState(true)
-  const [correctedText, setCorrectedText] = useState('')
-  const [adjacentIds, setAdjacentIds] = useState<{ prev: string | null; next: string | null }>({ prev: null, next: null })
   const router = useRouter()
+  const [entry, setEntry] = useState<EntryData | null>(null)
+  const [pos, setPos] = useState<Position | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [correctedText, setCorrectedText] = useState('')
+  const [editTitle, setEditTitle] = useState('')
+  const [editDate, setEditDate] = useState('')
+  const [busy, setBusy] = useState(false)
+  const metadataRef = useRef<MetadataTagsHandle>(null)
 
-  useEffect(() => {
+  const load = useCallback(() => {
     fetch(`/api/entries/${id}`)
       .then((r) => r.json())
-      .then((data) => {
+      .then((data: EntryData) => {
         setEntry(data)
         setCorrectedText(data.transcription?.correctedText ?? data.transcription?.rawText ?? '')
+        setEditTitle(data.title ?? '')
+        setEditDate(data.date ? data.date.slice(0, 10) : '')
       })
-
-    // Fetch entry list to get prev/next IDs
-    fetch(`/api/entries?limit=2000`)
-      .then((r) => r.json())
-      .then(({ entries: list }: { entries: { id: string }[] }) => {
-        const idx = list.findIndex((e) => e.id === id)
-        setAdjacentIds({
-          prev: idx > 0 ? list[idx - 1].id : null,
-          next: idx < list.length - 1 ? list[idx + 1].id : null,
-        })
-      })
+    fetch(`/api/entries/${id}/position`).then((r) => (r.ok ? r.json() : null)).then(setPos)
   }, [id])
 
-  const saveCorrection = async () => {
+  useEffect(() => {
+    load()
+  }, [load])
+
+  useEffect(() => {
+    if (editing) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') return
+      if (e.key === 'ArrowLeft' && pos?.prev) router.push(`/entries/${pos.prev}`)
+      if (e.key === 'ArrowRight' && pos?.next) router.push(`/entries/${pos.next}`)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editing, pos, router])
+
+  const saveAll = async () => {
+    setBusy(true)
+    const metadata = metadataRef.current?.getData()
     await fetch(`/api/entries/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ correctedText }),
+      body: JSON.stringify({ title: editTitle || null, date: editDate || null, correctedText, ...(metadata ? { metadata } : {}) }),
     })
-    setEntry((e) => e ? {
-      ...e,
-      transcription: e.transcription ? { ...e.transcription, correctedText } : null,
-    } : null)
+    setBusy(false)
+    setEditing(false)
+    load()
   }
 
-  const saveMetadata = async (metadata: {
-    mood: string[]; topics: string[]; people: string[];
-    places: string[]; themes: string[]
-  }) => {
-    await fetch(`/api/entries/${id}`, {
-      method: 'PATCH',
+  const mergeWithNext = async () => {
+    if (!pos?.next) return
+    if (!confirm('Slå sammen denne oppføringen med neste? Teksten og sidene blir samlet i én oppføring.')) return
+    setBusy(true)
+    const res = await fetch('/api/entries/merge', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ metadata }),
+      body: JSON.stringify({ ids: [id, pos.next] }),
     })
-    setEntry((e) => e ? { ...e, metadata } : null)
+    const { id: mergedId } = await res.json()
+    setBusy(false)
+    setEditing(false)
+    if (mergedId === id) load()
+    else router.push(`/entries/${mergedId}`)
   }
 
-  if (!entry) return <div className="p-8 text-slate-400">Laster...</div>
+  if (!entry) return <div className="p-8 text-muted">Laster …</div>
 
-  const displayDate = entry.date
-    ? new Intl.DateTimeFormat('nb-NO', { dateStyle: 'long' }).format(new Date(entry.date))
-    : 'Ukjent dato'
+  const text = entry.transcription?.correctedText ?? entry.transcription?.rawText
+  const monthKey = entry.date ? entry.date.slice(0, 7) : 'none'
+  const navBtn = 'rounded px-2 py-1 text-muted hover:bg-surface hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent'
 
   return (
-    <div className="flex h-[calc(100vh-40px)] flex-col">
-      <div className="flex items-center gap-3 border-b border-slate-800 bg-slate-950 px-4 py-2">
-        <button onClick={() => router.back()} className="text-xs text-slate-500 hover:text-slate-300">
-          ← Tilbake
-        </button>
-        <span className="text-slate-700">|</span>
-        <EntryHeader
-          entryId={id}
-          title={entry.title}
-          date={entry.date}
-          dateInferred={entry.dateInferred}
-          bookName={entry.book.name}
-          status={entry.status}
-          displayDate={displayDate}
-          onSaved={(title, date) => setEntry((e) => e ? { ...e, title, date } : null)}
-        />
+    <div className="flex h-[calc(100vh-44px)] flex-col">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-2 text-sm">
+        <Link href={`/?at=${id}`} className="text-muted hover:text-fg">← Til lesing</Link>
+        <span className="text-muted">
+          {entry.book.name} · {monthLabel(monthKey)}
+          {pos && <> · {pos.indexInBook} av {pos.bookCount}</>}
+        </span>
+        <div className="ml-auto flex items-center gap-1">
+          {editing ? (
+            <>
+              {pos?.next && (
+                <button onClick={mergeWithNext} disabled={busy} className={navBtn}>Slå sammen med neste</button>
+              )}
+              <button onClick={() => setEditing(false)} className={navBtn}>Avbryt</button>
+              <button onClick={saveAll} disabled={busy} className="rounded bg-accent px-3 py-1 text-bg disabled:opacity-50">
+                Lagre
+              </button>
+            </>
+          ) : (
+            <>
+              <button onClick={() => pos?.prev && router.push(`/entries/${pos.prev}`)} disabled={!pos?.prev} className={navBtn} title="Forrige (←)">
+                ← Forrige
+              </button>
+              <button onClick={() => pos?.next && router.push(`/entries/${pos.next}`)} disabled={!pos?.next} className={navBtn} title="Neste (→)">
+                Neste →
+              </button>
+              <button onClick={() => setEditing(true)} className={`${navBtn} ml-2 border border-line`}>Rediger</button>
+            </>
+          )}
+        </div>
       </div>
 
-      <div className="flex min-h-0 flex-1">
-        <div className="flex w-5/12 flex-col border-r border-slate-800">
-          <div className="border-b border-slate-800 px-3 py-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-            Skannet side
-          </div>
-          <ImageViewer pages={entry.pages} />
-        </div>
-
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-2">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-              Transkripsjon
-            </span>
-            <span className="flex-1" />
-            <span className="text-[11px] text-slate-500">
-              {Math.round(entry.confidenceScore * 100)}% sikkerhet
-            </span>
-          </div>
-
-          <div className="flex-1 px-4 py-4">
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-[40rem] px-6 py-8">
             {editing ? (
-              <div className="flex flex-col gap-3">
-                <textarea
-                  value={correctedText}
-                  onChange={(e) => setCorrectedText(e.target.value)}
-                  className="h-64 w-full rounded border border-slate-700 bg-slate-900 p-3 font-serif text-sm leading-relaxed text-slate-200 focus:border-slate-500 focus:outline-none"
+              <div className="mb-4 flex flex-wrap gap-2">
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  placeholder="Tittel (valgfritt)"
+                  className="flex-1 rounded border border-line bg-bg px-2 py-1 text-sm focus:border-accent focus:outline-none"
                 />
-                <button
-                  onClick={saveCorrection}
-                  className="self-start rounded bg-violet-700 px-4 py-1.5 text-sm text-white hover:bg-violet-600"
-                >
-                  Lagre
-                </button>
+                <input
+                  type="date"
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="rounded border border-line bg-bg px-2 py-1 text-sm focus:border-accent focus:outline-none"
+                />
               </div>
             ) : (
-              <p className="font-serif text-sm leading-relaxed text-slate-300">
-                {entry.transcription?.correctedText ?? entry.transcription?.rawText ?? (
-                  <span className="italic text-slate-600">Ingen transkripsjon</span>
-                )}
-              </p>
+              <header className="mb-5">
+                <h1 className="text-base font-medium first-letter:uppercase">{formatDate(entry.date)}</h1>
+                {entry.title && <p className="mt-0.5 font-serif italic text-muted">{entry.title}</p>}
+                {entry.status !== 'approved' && <p className="mt-1 text-xs text-muted">Til gjennomgang</p>}
+              </header>
+            )}
+
+            {editing ? (
+              <textarea
+                value={correctedText}
+                onChange={(e) => setCorrectedText(e.target.value)}
+                className="min-h-[50vh] w-full rounded border border-line bg-bg p-3 font-serif text-[16px] leading-relaxed focus:border-accent focus:outline-none"
+              />
+            ) : text ? (
+              <div className="whitespace-pre-wrap font-serif text-[17px] leading-[1.75]">{text}</div>
+            ) : (
+              <p className="font-serif italic text-muted">Ingen tekst</p>
             )}
           </div>
 
           {entry.metadata && (
-            <MetadataTags
-              key={entry.id}
-              entryId={entry.id}
-              mood={entry.metadata.mood}
-              topics={entry.metadata.topics}
-              people={entry.metadata.people}
-              places={entry.metadata.places}
-              themes={entry.metadata.themes}
-              onSave={saveMetadata}
-            />
+            <div className="mx-auto max-w-[40rem]">
+              <MetadataTags
+                ref={metadataRef}
+                key={`${entry.id}-${editing}`}
+                entryId={entry.id}
+                mood={entry.metadata.mood}
+                topics={entry.metadata.topics}
+                people={entry.metadata.people}
+                places={entry.metadata.places}
+                themes={entry.metadata.themes}
+                editing={editing}
+              />
+            </div>
           )}
+          {editing && (
+            <p className="mx-auto max-w-[40rem] px-6 pb-6 text-xs text-muted">
+              Transkripsjonssikkerhet: {Math.round(entry.confidenceScore * 100)} %
+            </p>
+          )}
+        </div>
 
-          <div className="flex justify-between border-t border-slate-800 px-4 py-2 text-xs text-slate-500">
-            <button
-              onClick={() => adjacentIds.prev && router.push(`/entries/${adjacentIds.prev}`)}
-              disabled={!adjacentIds.prev}
-              className="hover:text-slate-300 disabled:opacity-30"
-            >
-              ← Forrige
-            </button>
-            <button
-              onClick={() => adjacentIds.next && router.push(`/entries/${adjacentIds.next}`)}
-              disabled={!adjacentIds.next}
-              className="hover:text-slate-300 disabled:opacity-30"
-            >
-              Neste →
-            </button>
-          </div>
+        <div className="flex shrink-0 flex-col overflow-y-auto border-t border-line md:w-[42%] md:border-l md:border-t-0">
+          <ImageViewer key={entry.id} pages={entry.pages} />
         </div>
       </div>
     </div>
