@@ -27,3 +27,27 @@ export function formatDate(date: string | null): string {
   if (!date) return 'Uten dato'
   return new Intl.DateTimeFormat('nb-NO', { dateStyle: 'full', timeZone: 'UTC' }).format(new Date(date))
 }
+
+// Transcriptions keep the notebook's physical line breaks. Join lines that are
+// clearly one sentence wrapping onto the next; keep headings and paragraphs.
+export function reflow(text: string): string {
+  return text
+    .split(/\n[ \t]*\n/)
+    .map((para) => {
+      const lines = para.split('\n')
+      let out = lines[0] ?? ''
+      for (let i = 1; i < lines.length; i++) {
+        const prev = lines[i - 1].trimEnd()
+        const next = lines[i].trimStart()
+        const abbrev = /\b(kl|ca|f\.eks|bl\.a|osv|dvs|nr|ift)\.$/i.test(prev)
+        const heading = prev === prev.toUpperCase() && /[A-ZÆØÅ]/.test(prev)
+        const structural = /^[\d•*–-]/.test(next) && !abbrev
+        const ended = /[.!?:]["»”)]?$/.test(prev) && !abbrev
+        const continues =
+          !structural && !heading && (/^[a-zæøå(,;]/.test(next) || abbrev || (prev.length >= 20 && !ended))
+        out = continues ? `${out.trimEnd()} ${next}` : `${out}\n${lines[i]}`
+      }
+      return out
+    })
+    .join('\n\n')
+}

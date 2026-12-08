@@ -3,7 +3,7 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Contents, type TocBook } from '@/components/Contents'
-import { formatDate, monthLabel } from '@/lib/text-utils'
+import { formatDate, monthLabel, reflow } from '@/lib/text-utils'
 
 interface ReadEntry {
   id: string
@@ -175,7 +175,7 @@ function Reader() {
                 </header>
                 {e.title && <p className="mb-2 font-serif italic text-muted">{e.title}</p>}
                 {e.text ? (
-                  <div className="whitespace-pre-wrap font-serif text-[17px] leading-[1.75]">{e.text}</div>
+                  <div className="whitespace-pre-wrap font-serif text-[17px] leading-[1.75]">{reflow(e.text)}</div>
                 ) : (
                   <p className="font-serif italic text-muted">Ingen tekst</p>
                 )}

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ImageViewer } from '@/components/ImageViewer'
 import { MetadataTags, type MetadataTagsHandle } from '@/components/MetadataTags'
-import { formatDate, monthLabel } from '@/lib/text-utils'
+import { formatDate, monthLabel, reflow } from '@/lib/text-utils'
 
 interface EntryData {
   id: string
@@ -167,7 +167,7 @@ export default function EntryPage({ params }: { params: Promise<{ id: string }> 
                 className="min-h-[50vh] w-full rounded border border-line bg-bg p-3 font-serif text-[16px] leading-relaxed focus:border-accent focus:outline-none"
               />
             ) : text ? (
-              <div className="whitespace-pre-wrap font-serif text-[17px] leading-[1.75]">{text}</div>
+              <div className="whitespace-pre-wrap font-serif text-[17px] leading-[1.75]">{reflow(text)}</div>
             ) : (
               <p className="font-serif italic text-muted">Ingen tekst</p>
             )}
