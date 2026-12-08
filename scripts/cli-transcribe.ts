@@ -104,8 +104,10 @@ async function main() {
   let prompt = buildPrompt('default', existingThemes)
 
   if (monthHint) {
-    const year = monthHint.match(/\d{4}/)?.[0] ?? bookYearHint ?? ''
-    prompt += `\n\nIMPORTANT: This page is from a folder labelled "${monthHint}". Treat the year ${year} as authoritative when inferring the date. Do not infer a different year unless the page itself explicitly states one.`
+    // Expand trailing 2-digit year suffix to 4-digit (e.g. "[6] June 19" → "[6] June 2019", "[11] November 20" → "[11] November 2020")
+    const expandedHint = monthHint.replace(/(\d{2})$/, (_, y) => `20${y}`)
+    const year = expandedHint.match(/\d{4}/)?.[0] ?? bookYearHint ?? ''
+    prompt += `\n\nIMPORTANT: This page is from a folder labelled "${expandedHint}". The most likely year is ${year} — use this as your default if you cannot read the year clearly on the page. If the page explicitly shows a different year, trust the page.`
   } else if (bookYearHint) {
     prompt += `\n\nIMPORTANT: This page is from a journal covering the year(s) ${bookYearHint}. Use whichever of these years best fits the date context on the page. Do not infer a year outside this range unless the page itself explicitly states one.`
   }
